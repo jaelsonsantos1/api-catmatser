@@ -19,6 +19,25 @@ def _normalize_cors_origins(value: Any) -> list[str]:
     return [str(value).strip()] if str(value).strip() else []
 
 
+def _normalize_database_url(value: str | None) -> str | None:
+    """Normalize database URLs to SQLAlchemy asyncpg format when possible."""
+
+    if value is None:
+        return None
+
+    url = value.strip()
+    if not url:
+        return None
+
+    if url.startswith("postgresql+asyncpg://"):
+        return url
+    if url.startswith("postgres://"):
+        return "postgresql+asyncpg://" + url[len("postgres://") :]
+    if url.startswith("postgresql://"):
+        return "postgresql+asyncpg://" + url[len("postgresql://") :]
+    return url
+
+
 class Settings(BaseSettings):
     """Validated application configuration."""
 
@@ -65,7 +84,10 @@ class Settings(BaseSettings):
 
     @model_validator(mode="after")
     def _derive_database_url(self) -> "Settings":
-        if not self.database_url:
+        normalized_database_url = _normalize_database_url(self.database_url)
+        if normalized_database_url:
+            self.database_url = normalized_database_url
+        else:
             self.database_url = (
                 f"postgresql+asyncpg://{self.postgres_user}:{self.postgres_password}"
                 f"@{self.postgres_host}:{self.postgres_port}/{self.postgres_db}"
