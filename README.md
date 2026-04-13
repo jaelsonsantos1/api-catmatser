@@ -78,17 +78,36 @@ cd api-catmatser
 cp .env.example .env
 ```
 
-### 3. Subir a stack
+### 3. Subir a stack local (build completo)
 
 ```bash
-make up
+make build-run-local
 ```
+
+Esse comando faz tudo em sequencia:
+
+- build da imagem Docker,
+- build do container da API,
+- e sobe os servicos com Docker Compose.
+
+Compatibilidade: `make up` continua funcionando e aponta para o mesmo fluxo local.
 
 ### 4. Rodar a ingestao inicial
 
 ```bash
 make ingest
 ```
+
+### 5. Subir em producao (build completo)
+
+```bash
+make build-run-prod
+```
+
+Para derrubar os ambientes:
+
+- Local: `make down`
+- Producao: `make down-prod`
 
 Depois que os containers estiverem de pe, a API fica disponivel em:
 
@@ -98,13 +117,13 @@ Depois que os containers estiverem de pe, a API fica disponivel em:
 
 ## Endpoints
 
-| Metodo | Endpoint | Descricao | Exemplo |
-|---|---|---|---|
-| `GET` | `/health` | Verifica PostgreSQL, Elasticsearch e Redis. | `curl http://localhost:8000/health` |
-| `GET` | `/api/v1/health` | Health do modulo de catalogo quando o router estiver exposto. | `curl http://localhost:8000/api/v1/health` |
-| `GET` | `/api/v1/items` | Busca itens por descricao com filtro opcional por tipo. | `curl "http://localhost:8000/api/v1/items?q=cadeira%20ergonomica&tipo=CATMAT&page=1&limit=20"` |
-| `GET` | `/api/v1/items/{codigo}` | Busca um item exato pelo codigo. | `curl http://localhost:8000/api/v1/items/1001` |
-| `POST` | `/search` | Endpoint legacy compativel com a API antiga (Flask): body `{"query":"..."}` e resposta `{"data":[...]}`. | `curl -X POST http://localhost:8000/search -H "Content-Type: application/json" -d '{"query":"pecas de armamento"}'` |
+| Metodo | Endpoint                 | Descricao                                                                                                | Exemplo                                                                                                             |
+| ------ | ------------------------ | -------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------- |
+| `GET`  | `/health`                | Verifica PostgreSQL, Elasticsearch e Redis.                                                              | `curl http://localhost:8000/health`                                                                                 |
+| `GET`  | `/api/v1/health`         | Health do modulo de catalogo quando o router estiver exposto.                                            | `curl http://localhost:8000/api/v1/health`                                                                          |
+| `GET`  | `/api/v1/items`          | Busca itens por descricao com filtro opcional por tipo.                                                  | `curl "http://localhost:8000/api/v1/items?q=cadeira%20ergonomica&tipo=CATMAT&page=1&limit=20"`                      |
+| `GET`  | `/api/v1/items/{codigo}` | Busca um item exato pelo codigo.                                                                         | `curl http://localhost:8000/api/v1/items/1001`                                                                      |
+| `POST` | `/search`                | Endpoint legacy compativel com a API antiga (Flask): body `{"query":"..."}` e resposta `{"data":[...]}`. | `curl -X POST http://localhost:8000/search -H "Content-Type: application/json" -d '{"query":"pecas de armamento"}'` |
 
 ### Exemplos de resposta
 
@@ -232,28 +251,28 @@ pytest tests/unit -m unit
 
 ## Variaveis de ambiente
 
-| Variavel | Padrao | Descricao |
-|---|---:|---|
-| `POSTGRES_HOST` | `localhost` | Host do PostgreSQL. |
-| `POSTGRES_PORT` | `5432` | Porta do PostgreSQL. |
-| `POSTGRES_DB` | `catmat_catser` | Nome do banco. |
-| `POSTGRES_USER` | `api_user` | Usuario do banco. |
-| `POSTGRES_PASSWORD` | `secret` | Senha do banco. |
-| `ELASTICSEARCH_URL` | `http://localhost:9200` | URL do Elasticsearch. |
-| `ELASTICSEARCH_INDEX` | `catalogo_gov` | Nome do indice principal. |
-| `REDIS_URL` | `redis://localhost:6379/0` | URL do Redis. |
-| `API_PORT` | `8000` | Porta da API. |
-| `API_ENV` | `development` | Ambiente de execucao. |
-| `LOG_LEVEL` | `INFO` | Nivel de log da aplicacao e da ingestao. |
-| `CORS_ORIGINS` | vazio | Lista de origens liberadas para CORS. |
-| `DATABASE_URL` | derivada de `POSTGRES_*` | Sobrescreve a URL async do PostgreSQL. |
-| `CACHE_KEY_PREFIX` | vazio | Prefixo opcional dos keys do Redis. |
-| `CACHE_CODE_TTL_SECONDS` | `21600` | TTL do cache por codigo, em segundos. |
-| `CACHE_SEARCH_TTL_SECONDS` | `1800` | TTL do cache de busca, em segundos. |
-| `INGESTION_DATA_DIR` | `.ingestion` | Diretorio local usado pelo pipeline de ingestao. |
-| `API_TITLE` | `CATMAT/CATSER API` | Titulo exibido pelo FastAPI. |
-| `API_DESCRIPTION` | `API FastAPI para consulta de itens CATMAT e CATSER.` | Descricao exibida pelo FastAPI. |
-| `API_VERSION` | `0.1.0` | Versao publicada pela API. |
+| Variavel                   |                                                Padrao | Descricao                                        |
+| -------------------------- | ----------------------------------------------------: | ------------------------------------------------ |
+| `POSTGRES_HOST`            |                                           `localhost` | Host do PostgreSQL.                              |
+| `POSTGRES_PORT`            |                                                `5432` | Porta do PostgreSQL.                             |
+| `POSTGRES_DB`              |                                       `catmat_catser` | Nome do banco.                                   |
+| `POSTGRES_USER`            |                                            `api_user` | Usuario do banco.                                |
+| `POSTGRES_PASSWORD`        |                                              `secret` | Senha do banco.                                  |
+| `ELASTICSEARCH_URL`        |                               `http://localhost:9200` | URL do Elasticsearch.                            |
+| `ELASTICSEARCH_INDEX`      |                                        `catalogo_gov` | Nome do indice principal.                        |
+| `REDIS_URL`                |                            `redis://localhost:6379/0` | URL do Redis.                                    |
+| `API_PORT`                 |                                                `8000` | Porta da API.                                    |
+| `API_ENV`                  |                                         `development` | Ambiente de execucao.                            |
+| `LOG_LEVEL`                |                                                `INFO` | Nivel de log da aplicacao e da ingestao.         |
+| `CORS_ORIGINS`             |                                                 vazio | Lista de origens liberadas para CORS.            |
+| `DATABASE_URL`             |                              derivada de `POSTGRES_*` | Sobrescreve a URL async do PostgreSQL.           |
+| `CACHE_KEY_PREFIX`         |                                                 vazio | Prefixo opcional dos keys do Redis.              |
+| `CACHE_CODE_TTL_SECONDS`   |                                               `21600` | TTL do cache por codigo, em segundos.            |
+| `CACHE_SEARCH_TTL_SECONDS` |                                                `1800` | TTL do cache de busca, em segundos.              |
+| `INGESTION_DATA_DIR`       |                                          `.ingestion` | Diretorio local usado pelo pipeline de ingestao. |
+| `API_TITLE`                |                                   `CATMAT/CATSER API` | Titulo exibido pelo FastAPI.                     |
+| `API_DESCRIPTION`          | `API FastAPI para consulta de itens CATMAT e CATSER.` | Descricao exibida pelo FastAPI.                  |
+| `API_VERSION`              |                                               `0.1.0` | Versao publicada pela API.                       |
 
 ## Estrutura de diretorios comentada
 

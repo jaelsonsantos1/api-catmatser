@@ -1,42 +1,82 @@
-.PHONY: up down logs shell-api shell-db ingest up-prod down-prod logs-prod build-prod
+.PHONY: \
+	help \
+	build-local-image build-local-container up-local build-run-local \
+	build-prod-image build-prod-container up-prod build-run-prod \
+	down down-prod logs logs-prod shell-api shell-api-prod shell-db \
+	build-api build-prod ingest ingest-prod up
 
-COMPOSE ?= docker compose
+COMPOSE_LOCAL ?= docker compose
 COMPOSE_PROD ?= docker compose -f docker-compose.prod.yml
+IMAGE_NAME ?= catmat-api:latest
 
-# Development targets
-up:
-	$(COMPOSE) up -d --build
+.DEFAULT_GOAL := help
 
-down:
-	$(COMPOSE) down
+help:
+	@echo "Comandos principais:"
+	@echo "  make build-run-local  -> builda imagem + builda container + sobe local"
+	@echo "  make build-run-prod   -> builda imagem + builda container + sobe prod"
+	@echo "  make down             -> derruba ambiente local"
+	@echo "  make down-prod        -> derruba ambiente prod"
+	@echo "  make logs             -> logs local"
+	@echo "  make logs-prod        -> logs prod"
 
-logs:
-	$(COMPOSE) logs -f --tail=200
+# Local
+build-local-image:
+	docker build -t $(IMAGE_NAME) .
 
-shell-api:
-	$(COMPOSE) exec api sh
+build-local-container:
+	$(COMPOSE_LOCAL) build api
 
-shell-db:
-	$(COMPOSE) exec postgres sh -lc 'psql -U "$$POSTGRES_USER" -d "$$POSTGRES_DB"'
+up-local:
+	$(COMPOSE_LOCAL) up -d
 
-ingest:
-	$(COMPOSE) run --rm api python -m ingestion.run_ingestion
+build-run-local: build-local-image build-local-container up-local
 
-# Production targets
-build-prod:
-	$(COMPOSE) build --no-cache api
-
+# Produção
 build-prod-image:
-	docker build -t catmat-api:latest .
+	docker build -t $(IMAGE_NAME) .
 
-up-prod: build-prod-image
+build-prod-container:
+	$(COMPOSE_PROD) build --no-cache api
+
+up-prod:
 	$(COMPOSE_PROD) up -d
+
+build-run-prod: build-prod-image build-prod-container up-prod
+
+# Utilitários
+down:
+	$(COMPOSE_LOCAL) down
 
 down-prod:
 	$(COMPOSE_PROD) down
 
+logs:
+	$(COMPOSE_LOCAL) logs -f --tail=200
+
 logs-prod:
 	$(COMPOSE_PROD) logs -f --tail=200
 
+shell-api:
+	$(COMPOSE_LOCAL) exec api sh
+
 shell-api-prod:
 	$(COMPOSE_PROD) exec api sh
+
+shell-db:
+	$(COMPOSE_LOCAL) exec postgres sh -lc 'psql -U "$$POSTGRES_USER" -d "$$POSTGRES_DB"'
+
+build-api: build-local-container
+
+build-prod: build-prod-container
+
+up: build-run-local
+
+ingest:
+	$(COMPOSE_LOCAL) build api
+	$(COMPOSE_LOCAL) run --rm --no-deps api python -m ingestion.run_ingestion
+
+ingest-prod:
+	$(COMPOSE_PROD) build api
+	$(COMPOSE_PROD) up -d redis
+	$(COMPOSE_PROD) run --rm --no-deps api python -m ingestion.run_ingestion

@@ -7,7 +7,7 @@ services:
       POSTGRES_USER: ${POSTGRES_USER:-api_user}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-secret}
     ports:
-      - "5432:5432"
+      - "${POSTGRES_PORT:-5432}:5432"
     volumes:
       - postgres-data:/var/lib/postgresql/data
     healthcheck:
@@ -32,7 +32,7 @@ services:
         soft: -1
         hard: -1
     ports:
-      - "9200:9200"
+      - "${ELASTICSEARCH_PORT:-9200}:9200"
     volumes:
       - elasticsearch-data:/usr/share/elasticsearch/data
     healthcheck:
@@ -51,9 +51,16 @@ services:
   redis:
     image: redis:7-alpine
     container_name: catmat-redis
-    command: ["redis-server", "--maxmemory", "128mb", "--maxmemory-policy", "allkeys-lru"]
+    command:
+      [
+        "redis-server",
+        "--maxmemory",
+        "128mb",
+        "--maxmemory-policy",
+        "allkeys-lru",
+      ]
     ports:
-      - "6379:6379"
+      - "${REDIS_PORT:-6379}:6379"
     volumes:
       - redis-data:/data
     healthcheck:
@@ -72,17 +79,18 @@ services:
     container_name: catmat-api
     environment:
       POSTGRES_HOST: postgres
-      POSTGRES_PORT: 5432
+      POSTGRES_PORT: ${POSTGRES_PORT:-5432}
       POSTGRES_DB: ${POSTGRES_DB:-catmat_catser}
       POSTGRES_USER: ${POSTGRES_USER:-api_user}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-secret}
-      ELASTICSEARCH_URL: http://elasticsearch:9200
+      TABLE_NAME: ${TABLE_NAME:-catalogo}
+      ELASTICSEARCH_URL: ${ELASTICSEARCH_URL:-http://elasticsearch:9200}
       ELASTICSEARCH_INDEX: ${ELASTICSEARCH_INDEX:-catalogo_gov}
-      REDIS_URL: redis://redis:6379/0
+      REDIS_URL: redis://redis:${REDIS_PORT:-6379}/0
       API_PORT: ${API_PORT:-8000}
       API_ENV: ${API_ENV:-development}
     ports:
-      - "8000:8000"
+      - "${API_PORT:-8000}:8000"
     depends_on:
       postgres:
         condition: service_healthy
@@ -94,7 +102,7 @@ services:
       test:
         [
           "CMD-SHELL",
-          "python -c \"import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=2).read()\"",
+          'python -c "import urllib.request; urllib.request.urlopen(''http://127.0.0.1:8000/health'', timeout=2).read()"',
         ]
       interval: 10s
       timeout: 5s
