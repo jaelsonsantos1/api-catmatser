@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 from datetime import datetime
 
 from sqlalchemy import DateTime, Index, String, Text, func, text
@@ -15,7 +16,7 @@ class Base(DeclarativeBase):
 class Catalogo(Base):
     """Catalog item stored in PostgreSQL."""
 
-    __tablename__ = "catalogo"
+    __tablename__ = (os.getenv("TABLE_NAME", "catalogo").strip() or "catalogo")
 
     codigo: Mapped[str] = mapped_column(String(20), primary_key=True)
     tipo: Mapped[str] = mapped_column(String(10), primary_key=True)

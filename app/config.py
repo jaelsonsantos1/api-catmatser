@@ -81,6 +81,7 @@ class Settings(BaseSettings):
     cache_key_prefix: str = Field(default="", validation_alias="CACHE_KEY_PREFIX")
     cache_code_ttl_seconds: int = Field(default=21600, validation_alias="CACHE_CODE_TTL_SECONDS")
     cache_search_ttl_seconds: int = Field(default=1800, validation_alias="CACHE_SEARCH_TTL_SECONDS")
+    table_name: str = Field(default="catalogo", validation_alias="TABLE_NAME")
 
     @model_validator(mode="after")
     def _derive_database_url(self) -> "Settings":
@@ -94,6 +95,7 @@ class Settings(BaseSettings):
             )
 
         self.cors_origins = _normalize_cors_origins(self.cors_origins)
+        self.table_name = (self.table_name or "catalogo").strip() or "catalogo"
         return self
 
 

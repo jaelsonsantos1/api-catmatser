@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import re
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
@@ -31,6 +32,16 @@ from ingestion.parser import parse_xlsx
 LOGGER_NAME = "ingestion.run_ingestion"
 DEFAULT_BATCH_SIZE = 1000
 CATMAT_BATCH_SIZE = 2000
+UPSERT_BATCH_SIZE = 500
+
+
+def _safe_table_name(value: str) -> str:
+    """Validate table name used in raw SQL DDL statements."""
+
+    name = (value or "").strip()
+    if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", name):
+        raise ValueError(f"Invalid table name: {value!r}")
+    return name
 
 
 @dataclass(slots=True)
@@ -123,6 +134,7 @@ def _normalized_payload(items: list[dict[str, Any]], tipo: str) -> list[dict[str
     """Ensure the payload is ready for database persistence."""
 
     payload_by_codigo: dict[str, dict[str, Any]] = {}
+    now = datetime.now(UTC)
     for item in items:
         codigo = str(item.get("codigo") or "").strip()
         descricao = str(item.get("descricao") or "").strip()
@@ -142,17 +154,56 @@ def _normalized_payload(items: list[dict[str, Any]], tipo: str) -> list[dict[str
                 "nome_pdm": item.get("nome_pdm"),
                 "codigo_ncm": item.get("codigo_ncm"),
                 "status": item.get("status") or "ativo",
+                # Necessário para compatibilidade com tabelas Django (auto_now/auto_now_add
+                # não geram DEFAULT no banco quando inserido fora do ORM do Django).
+                "criado_em": now,
+                "atualizado_em": now,
             }
         )
     return list(payload_by_codigo.values())
 
 
+def _prepare_batch_for_upsert(items: list[dict[str, Any]], tipo: str) -> list[dict[str, Any]]:
+    """Normalize and enrich a batch with required fields for SQL upsert."""
+
+    normalized = _normalized_payload(items, tipo)
+    now = datetime.now(UTC)
+    for item in normalized:
+        item["criado_em"] = item.get("criado_em") or now
+        item["atualizado_em"] = item.get("atualizado_em") or now
+    return normalized
+
+
 async def _ensure_database_schema() -> None:
     """Create the catalog table and supporting extension when needed."""
+
+    table_name = _safe_table_name(str(Catalogo.__tablename__))
+    unique_index_name = f"{table_name}_codigo_tipo_uq_idx"
+    tipo_index_name = f"{table_name}_tipo_idx"
+    grupo_index_name = f"{table_name}_codigo_grupo_idx"
 
     async with engine.begin() as connection:
         await connection.execute(text("CREATE EXTENSION IF NOT EXISTS pg_trgm"))
         await connection.run_sync(Base.metadata.create_all)
+        # Garante compatibilidade do upsert (ON CONFLICT codigo,tipo) com tabelas já existentes.
+        await connection.execute(
+            text(
+                f"CREATE UNIQUE INDEX IF NOT EXISTS {unique_index_name} "
+                f"ON {table_name} (codigo, tipo)"
+            )
+        )
+        await connection.execute(
+            text(
+                f"CREATE INDEX IF NOT EXISTS {tipo_index_name} "
+                f"ON {table_name} (tipo)"
+            )
+        )
+        await connection.execute(
+            text(
+                f"CREATE INDEX IF NOT EXISTS {grupo_index_name} "
+                f"ON {table_name} (codigo_grupo)"
+            )
+        )
 
 
 async def _download_source(
@@ -183,7 +234,7 @@ async def _parse_source(path: Path, tipo: str) -> list[dict[str, Any]]:
 
     raw_items = await asyncio.to_thread(parse_xlsx, path, tipo)
     normalized = await asyncio.to_thread(normalize, raw_items)
-    payload = _normalized_payload(normalized, tipo)
+    payload = _prepare_batch_for_upsert(normalized, tipo)
     # Libera referências intermediárias para reduzir pico de memória.
     del raw_items
     del normalized
@@ -199,53 +250,57 @@ async def _upsert_items(
     if not items:
         return []
 
-    stmt = insert(Catalogo).values(items)
-    excluded = stmt.excluded
-    stmt = stmt.on_conflict_do_update(
-        index_elements=[Catalogo.codigo, Catalogo.tipo],
-        set_={
-            "descricao": excluded.descricao,
-            "tipo": excluded.tipo,
-            "codigo_grupo": excluded.codigo_grupo,
-            "nome_grupo": excluded.nome_grupo,
-            "codigo_classe": excluded.codigo_classe,
-            "nome_classe": excluded.nome_classe,
-            "codigo_pdm": excluded.codigo_pdm,
-            "nome_pdm": excluded.nome_pdm,
-            "codigo_ncm": excluded.codigo_ncm,
-            "status": excluded.status,
-            "atualizado_em": func.now(),
-        },
-        where=or_(
-            Catalogo.descricao.is_distinct_from(excluded.descricao),
-            Catalogo.tipo.is_distinct_from(excluded.tipo),
-            Catalogo.codigo_grupo.is_distinct_from(excluded.codigo_grupo),
-            Catalogo.nome_grupo.is_distinct_from(excluded.nome_grupo),
-            Catalogo.codigo_classe.is_distinct_from(excluded.codigo_classe),
-            Catalogo.nome_classe.is_distinct_from(excluded.nome_classe),
-            Catalogo.codigo_pdm.is_distinct_from(excluded.codigo_pdm),
-            Catalogo.nome_pdm.is_distinct_from(excluded.nome_pdm),
-            Catalogo.codigo_ncm.is_distinct_from(excluded.codigo_ncm),
-            Catalogo.status.is_distinct_from(excluded.status),
-        ),
-    ).returning(
-        Catalogo.codigo,
-        Catalogo.descricao,
-        Catalogo.tipo,
-        Catalogo.codigo_grupo,
-        Catalogo.nome_grupo,
-        Catalogo.codigo_classe,
-        Catalogo.nome_classe,
-        Catalogo.codigo_pdm,
-        Catalogo.nome_pdm,
-        Catalogo.codigo_ncm,
-        Catalogo.status,
-        Catalogo.atualizado_em,
-    )
+    updated_rows: list[dict[str, Any]] = []
+    for chunk in _chunked(items, UPSERT_BATCH_SIZE):
+        stmt = insert(Catalogo).values(list(chunk))
+        excluded = stmt.excluded
+        stmt = stmt.on_conflict_do_update(
+            index_elements=[Catalogo.codigo, Catalogo.tipo],
+            set_={
+                "descricao": excluded.descricao,
+                "tipo": excluded.tipo,
+                "codigo_grupo": excluded.codigo_grupo,
+                "nome_grupo": excluded.nome_grupo,
+                "codigo_classe": excluded.codigo_classe,
+                "nome_classe": excluded.nome_classe,
+                "codigo_pdm": excluded.codigo_pdm,
+                "nome_pdm": excluded.nome_pdm,
+                "codigo_ncm": excluded.codigo_ncm,
+                "status": excluded.status,
+                "atualizado_em": func.now(),
+            },
+            where=or_(
+                Catalogo.descricao.is_distinct_from(excluded.descricao),
+                Catalogo.tipo.is_distinct_from(excluded.tipo),
+                Catalogo.codigo_grupo.is_distinct_from(excluded.codigo_grupo),
+                Catalogo.nome_grupo.is_distinct_from(excluded.nome_grupo),
+                Catalogo.codigo_classe.is_distinct_from(excluded.codigo_classe),
+                Catalogo.nome_classe.is_distinct_from(excluded.nome_classe),
+                Catalogo.codigo_pdm.is_distinct_from(excluded.codigo_pdm),
+                Catalogo.nome_pdm.is_distinct_from(excluded.nome_pdm),
+                Catalogo.codigo_ncm.is_distinct_from(excluded.codigo_ncm),
+                Catalogo.status.is_distinct_from(excluded.status),
+            ),
+        ).returning(
+            Catalogo.codigo,
+            Catalogo.descricao,
+            Catalogo.tipo,
+            Catalogo.codigo_grupo,
+            Catalogo.nome_grupo,
+            Catalogo.codigo_classe,
+            Catalogo.nome_classe,
+            Catalogo.codigo_pdm,
+            Catalogo.nome_pdm,
+            Catalogo.codigo_ncm,
+            Catalogo.status,
+            Catalogo.atualizado_em,
+        )
 
-    result = await session.execute(stmt)
-    await session.commit()
-    return [dict(row) for row in result.mappings().all()]
+        result = await session.execute(stmt)
+        updated_rows.extend(dict(row) for row in result.mappings().all())
+        await session.commit()
+
+    return updated_rows
 
 
 async def _load_catalog_rows(
@@ -376,8 +431,11 @@ async def _process_source(
                 existing_codes = set(await postgres_repo.list_codigos_por_tipo(source.tipo))
 
                 async def on_batch(batch: list[dict[str, Any]]) -> int:
-                    codigos_novos.update(str(item["codigo"]) for item in batch if item.get("codigo"))
-                    upserted_batch = await _upsert_items(session, batch)
+                    prepared_batch = _prepare_batch_for_upsert(batch, source.tipo)
+                    codigos_novos.update(
+                        str(item["codigo"]) for item in prepared_batch if item.get("codigo")
+                    )
+                    upserted_batch = await _upsert_items(session, prepared_batch)
                     upserted_rows.extend(upserted_batch)
                     return len(upserted_batch)
 
@@ -472,6 +530,7 @@ async def main() -> int:
         extra={
             "event": "ingestion_started",
             "log_level": settings.log_level.upper(),
+            "table_name": Catalogo.__tablename__,
             "download_dir": str(download_dir),
             "sources": [source.tipo for source in sources],
         },
